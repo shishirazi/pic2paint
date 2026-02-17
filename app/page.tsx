@@ -1,64 +1,241 @@
-import Image from "next/image";
+"use client";
+
+import { useState, useRef, useCallback, useEffect } from "react";
+import { Button } from "@/components/ui/button";
+import { Paintbrush, Plus } from "lucide-react";
+import UploadDropzone from "@/components/UploadDropzone";
+import ControlsPanel from "@/components/ControlsPanel";
+import PreviewCanvas from "@/components/PreviewCanvas";
+import PalettePanel from "@/components/PalettePanel";
+import DownloadMenu, { type ExportAction } from "@/components/DownloadMenu";
+import { loadImageData } from "@/lib/imageLoad";
+import { quantize, recomputePaletteCounts } from "@/lib/quantize";
+import { segment } from "@/lib/segment";
+import { cleanup } from "@/lib/cleanup";
+import { generateOutline } from "@/lib/outline";
+import { render } from "@/lib/render";
+import { exportTemplatePng, exportColorMapPng } from "@/lib/exportPng";
+import { exportTemplatePdf, exportPalettePdf } from "@/lib/exportPdf";
+import type {
+  ProcessingSettings,
+  ProcessingStatus,
+  PaletteColor,
+  ProcessingResult,
+  ViewMode,
+} from "@/types/paint";
+
+const DEFAULT_SETTINGS: ProcessingSettings = {
+  numColors: 12,
+  detail: 3,
+  showNumbers: true,
+  showOutlines: true,
+  paperSize: "letter",
+};
+
+function yieldToUI(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
 
 export default function Home() {
+  const [settings, setSettings] = useState<ProcessingSettings>(DEFAULT_SETTINGS);
+  const [status, setStatus] = useState<ProcessingStatus>("idle");
+  const [originalUrl, setOriginalUrl] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>("paint-by-number");
+  const [palette, setPalette] = useState<PaletteColor[]>([]);
+  const [result, setResult] = useState<ProcessingResult | null>(null);
+  const [imageData, setImageData] = useState<ImageData | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const processImage = useCallback(
+    async (data: ImageData, s: ProcessingSettings) => {
+      try {
+        setStatus("reducing-colors");
+        await yieldToUI();
+        const { palette: pal, colorIndexMap } = quantize(data, s.numColors);
+
+        setPalette(pal);
+        await yieldToUI();
+
+        setStatus("finding-regions");
+        await yieldToUI();
+        const regions = segment(colorIndexMap, data.width, data.height);
+
+        setStatus("cleaning-up");
+        await yieldToUI();
+        const cleaned = cleanup(regions, colorIndexMap, data.width, data.height, s.detail, s.paperSize);
+
+        const updatedPalette = recomputePaletteCounts(pal, cleaned.colorIndexMap);
+        setPalette(updatedPalette);
+        await yieldToUI();
+
+        setStatus("drawing-template");
+        await yieldToUI();
+        const outlineMap = generateOutline(cleaned.colorIndexMap, data.width, data.height);
+
+        const processingResult: ProcessingResult = {
+          width: data.width,
+          height: data.height,
+          palette: updatedPalette,
+          colorIndexMap: cleaned.colorIndexMap,
+          regions: cleaned.regions,
+          outlineMap,
+        };
+
+        setResult(processingResult);
+
+        if (canvasRef.current) {
+          render(canvasRef.current, processingResult, viewMode, s);
+        }
+
+        setStatus("done");
+      } catch (err) {
+        console.error("Processing error:", err);
+        setStatus("error");
+      }
+    },
+    [viewMode]
+  );
+
+  const handleFileSelected = useCallback(
+    async (file: File) => {
+      setImageFile(file);
+      const url = URL.createObjectURL(file);
+      setOriginalUrl(url);
+      setPalette([]);
+      setResult(null);
+
+      setStatus("converting");
+      try {
+        const data = await loadImageData(file);
+        setImageData(data);
+        await processImage(data, settings);
+      } catch (err) {
+        console.error("Load error:", err);
+        setStatus("error");
+      }
+    },
+    [settings, processImage]
+  );
+
+  const handleNew = useCallback(() => {
+    setImageFile(null);
+    setOriginalUrl(null);
+    setPalette([]);
+    setResult(null);
+    setImageData(null);
+    setStatus("idle");
+  }, []);
+
+  const handleRegenerate = useCallback(() => {
+    if (imageData) {
+      processImage(imageData, settings);
+    }
+  }, [imageData, settings, processImage]);
+
+  const handleExport = useCallback(
+    (action: ExportAction) => {
+      if (!result) return;
+      switch (action) {
+        case "template-pdf":
+          exportTemplatePdf(result, settings);
+          break;
+        case "palette-pdf":
+          exportPalettePdf(result.palette, settings);
+          break;
+        case "template-png":
+          exportTemplatePng(result, settings);
+          break;
+        case "colormap-png":
+          exportColorMapPng(result, settings);
+          break;
+      }
+    },
+    [result, settings]
+  );
+
+  // Re-render when view options change without re-running pipeline
+  useEffect(() => {
+    if (result && canvasRef.current) {
+      render(canvasRef.current, result, viewMode, settings);
+    }
+  }, [result, viewMode, settings.showNumbers, settings.showOutlines]);
+
+  const hasImage = !!originalUrl;
+  const hasResult = !!result;
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex min-h-screen w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the page.tsx file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <div className="paper-bg min-h-screen flex flex-col">
+      {/* Top Bar */}
+      <header className="border-b border-stone-200/60 bg-white/60 backdrop-blur-md sticky top-0 z-30">
+        <div className="max-w-[1600px] mx-auto px-6 h-14 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <Paintbrush className="w-5 h-5 text-stone-600" />
+            <h1 className="text-base font-semibold text-stone-800 tracking-tight">
+              Paint by Number Studio
+            </h1>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" size="sm" onClick={handleNew}>
+              <Plus className="w-4 h-4 mr-1" />
+              New
+            </Button>
+            <DownloadMenu onExport={handleExport} disabled={!hasResult} />
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={16}
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-[1600px] mx-auto w-full px-6 py-6">
+        {!hasImage ? (
+          /* Upload state */
+          <div className="max-w-lg mx-auto mt-[10vh]">
+            <div className="text-center mb-8">
+              <h2 className="text-2xl font-semibold text-stone-800 mb-2">
+                Create your paint-by-number
+              </h2>
+              <p className="text-stone-500">
+                Upload any photo to generate a beautiful, printable template
+              </p>
+            </div>
+            <UploadDropzone onFileSelected={handleFileSelected} />
+          </div>
+        ) : (
+          /* Three-column workspace */
+          <div className="grid grid-cols-[260px_1fr_240px] gap-5 h-[calc(100vh-7rem)]">
+            {/* Left: Controls */}
+            <div className="overflow-y-auto">
+              <ControlsPanel
+                settings={settings}
+                onChange={setSettings}
+                onRegenerate={handleRegenerate}
+                disabled={status !== "idle" && status !== "done"}
+              />
+            </div>
+
+            {/* Center: Preview */}
+            <PreviewCanvas
+              originalUrl={originalUrl}
+              viewMode={viewMode}
+              onViewModeChange={setViewMode}
+              status={status}
+              canvasRef={canvasRef}
+              hasResult={hasResult}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
+
+            {/* Right: Palette */}
+            <div className="overflow-y-auto">
+              <PalettePanel palette={palette} visible={hasResult} />
+              {!hasResult && (
+                <div className="paper-card rounded-2xl p-5 text-center">
+                  <p className="text-sm text-stone-400">
+                    Palette will appear after generation
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );
