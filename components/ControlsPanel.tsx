@@ -12,7 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { RotateCcw } from "lucide-react";
-import type { ProcessingSettings, PaperSize } from "@/types/paint";
+import type { ProcessingSettings, PaperSize, ShapeStyle } from "@/types/paint";
 
 interface ControlsPanelProps {
   settings: ProcessingSettings;
@@ -70,6 +70,29 @@ export default function ControlsPanel({
           onValueChange={([v]) => update({ detail: v })}
           disabled={disabled}
         />
+      </div>
+
+      {/* Shape style */}
+      <div className="space-y-2">
+        <Label className="text-stone-600">Shape style</Label>
+        <Select
+          value={settings.shapeStyle}
+          onValueChange={(v) => update({ shapeStyle: v as ShapeStyle })}
+          disabled={disabled}
+        >
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="smooth">Smooth shapes</SelectItem>
+            <SelectItem value="detail">Photo detail</SelectItem>
+          </SelectContent>
+        </Select>
+        <p className="text-xs text-stone-400">
+          {settings.shapeStyle === "smooth"
+            ? "Simpler regions that follow edges. Easier to paint."
+            : "Closer to the photo's colors, with busier shapes."}
+        </p>
       </div>
 
       {/* Toggles */}

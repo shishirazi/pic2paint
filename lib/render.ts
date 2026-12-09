@@ -1,95 +1,75 @@
 import type { ProcessingResult, ViewMode, ProcessingSettings } from "@/types/paint";
 import { placeLabels } from "./labels";
 
+/** Gray outlines are easy to follow but get covered by paint, unlike black. */
+const OUTLINE = [96, 96, 96];
+const LABEL_COLOR = "#3a3a3a";
+
+/**
+ * Draw the template. `scale` renders at a multiple of the source resolution:
+ * regions and outlines are pixel-upscaled, but numbers are drawn as vector
+ * text at full resolution so they stay crisp in prints and exports.
+ */
 export function render(
   canvas: HTMLCanvasElement,
   result: ProcessingResult,
   viewMode: ViewMode,
-  settings: ProcessingSettings
+  settings: ProcessingSettings,
+  scale: number = 1
 ): void {
   const { width, height, palette, colorIndexMap, outlineMap, regions } = result;
+  const s = Math.max(1, Math.round(scale));
+  const W = width * s, H = height * s;
 
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
-  const imgData = ctx.createImageData(width, height);
-  const pixels = imgData.data;
-  const total = width * height;
+  const imgData = ctx.createImageData(W, H);
+  const px = imgData.data;
+  const drawOutline = viewMode !== "color-map" || settings.showOutlines;
 
-  if (viewMode === "paint-by-number") {
-    for (let i = 0; i < total; i++) {
-      const off = i * 4;
-      if (outlineMap[i]) {
-        pixels[off] = 0;
-        pixels[off + 1] = 0;
-        pixels[off + 2] = 0;
-      } else {
-        pixels[off] = 255;
-        pixels[off + 1] = 255;
-        pixels[off + 2] = 255;
-      }
-      pixels[off + 3] = 255;
-    }
-  } else if (viewMode === "color-map") {
-    for (let i = 0; i < total; i++) {
-      const off = i * 4;
-      if (settings.showOutlines && outlineMap[i]) {
-        pixels[off] = 0;
-        pixels[off + 1] = 0;
-        pixels[off + 2] = 0;
-      } else {
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      let r = 255, g = 255, b = 255;
+      if (drawOutline && outlineMap[i]) {
+        [r, g, b] = OUTLINE;
+      } else if (viewMode === "color-map") {
         const c = palette[colorIndexMap[i]];
-        pixels[off] = c.r;
-        pixels[off + 1] = c.g;
-        pixels[off + 2] = c.b;
+        r = c.r; g = c.g; b = c.b;
       }
-      pixels[off + 3] = 255;
-    }
-  } else {
-    // outline only
-    for (let i = 0; i < total; i++) {
-      const off = i * 4;
-      if (outlineMap[i]) {
-        pixels[off] = 0;
-        pixels[off + 1] = 0;
-        pixels[off + 2] = 0;
-      } else {
-        pixels[off] = 255;
-        pixels[off + 1] = 255;
-        pixels[off + 2] = 255;
+      for (let dy = 0; dy < s; dy++) {
+        let off = ((y * s + dy) * W + x * s) * 4;
+        for (let dx = 0; dx < s; dx++, off += 4) {
+          px[off] = r; px[off + 1] = g; px[off + 2] = b; px[off + 3] = 255;
+        }
       }
-      pixels[off + 3] = 255;
     }
   }
 
   ctx.putImageData(imgData, 0, 0);
 
-  // Draw labels
   const showLabels =
     viewMode === "paint-by-number" ||
     (viewMode === "color-map" && settings.showNumbers);
+  if (!showLabels) return;
 
-  if (showLabels) {
-    const labels = placeLabels(regions, palette, width, height);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-
-    for (const label of labels) {
-      ctx.font = `bold ${label.fontSize}px sans-serif`;
-      const metrics = ctx.measureText(label.text);
-
-      const pad = 2;
-      const tw = metrics.width + pad * 2;
-      const th = label.fontSize + pad * 2;
-
-      ctx.fillStyle = "rgba(255,255,255,0.85)";
-      ctx.fillRect(label.x - tw / 2, label.y - th / 2, tw, th);
-
-      ctx.fillStyle = "#000";
-      ctx.font = `bold ${label.fontSize}px sans-serif`;
-      ctx.fillText(label.text, label.x, label.y);
+  const labels = placeLabels(regions, palette, width, height);
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const label of labels) {
+    const fs = label.fontSize * s;
+    ctx.font = `600 ${fs}px sans-serif`;
+    const x = label.x * s, y = label.y * s;
+    if (viewMode === "color-map") {
+      // Keep numbers readable on top of dark colors.
+      ctx.lineWidth = Math.max(2, fs * 0.18);
+      ctx.strokeStyle = "rgba(255,255,255,0.9)";
+      ctx.strokeText(label.text, x, y);
     }
+    ctx.fillStyle = LABEL_COLOR;
+    ctx.fillText(label.text, x, y);
   }
 }

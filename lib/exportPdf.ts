@@ -6,15 +6,8 @@ export function exportTemplatePdf(
   settings: ProcessingSettings
 ): void {
   import("jspdf").then(({ jsPDF }) => {
-    const src = document.createElement("canvas");
-    render(src, result, "paint-by-number", settings);
-
     const scaled = document.createElement("canvas");
-    scaled.width = result.width * 3;
-    scaled.height = result.height * 3;
-    const ctx = scaled.getContext("2d")!;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(src, 0, 0, scaled.width, scaled.height);
+    render(scaled, result, "paint-by-number", settings, 3);
 
     const imgData = scaled.toDataURL("image/jpeg", 0.95);
 

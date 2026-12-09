@@ -9,10 +9,7 @@ import PreviewCanvas from "@/components/PreviewCanvas";
 import PalettePanel from "@/components/PalettePanel";
 import DownloadMenu, { type ExportAction } from "@/components/DownloadMenu";
 import { loadImageData } from "@/lib/imageLoad";
-import { quantize, recomputePaletteCounts } from "@/lib/quantize";
-import { segment } from "@/lib/segment";
-import { cleanup } from "@/lib/cleanup";
-import { generateOutline } from "@/lib/outline";
+import { runPipeline } from "@/lib/pipeline";
 import { render } from "@/lib/render";
 import { exportTemplatePng, exportColorMapPng } from "@/lib/exportPng";
 import { exportTemplatePdf, exportPalettePdf } from "@/lib/exportPdf";
@@ -30,10 +27,45 @@ const DEFAULT_SETTINGS: ProcessingSettings = {
   showNumbers: true,
   showOutlines: true,
   paperSize: "letter",
+  shapeStyle: "smooth",
 };
+
+/** Render the preview at 2× so numbers stay sharp when zoomed / on retina. */
+const PREVIEW_SCALE = 2;
 
 function yieldToUI(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+let worker: Worker | null = null;
+let nextJobId = 0;
+
+/** Run the pipeline off the main thread so the UI stays responsive. */
+function runInWorker(
+  data: ImageData,
+  settings: ProcessingSettings,
+  onStage: (stage: ProcessingStatus, partial?: Partial<ProcessingResult>) => void
+): Promise<ProcessingResult> {
+  worker ??= new Worker(new URL("../lib/pipeline.worker.ts", import.meta.url));
+  const w = worker;
+  const id = ++nextJobId;
+  return new Promise((resolve, reject) => {
+    const onMessage = (e: MessageEvent) => {
+      const msg = e.data;
+      if (msg.id !== id) return;
+      if (msg.type === "stage") {
+        onStage(msg.stage, msg.partial);
+        return;
+      }
+      w.removeEventListener("message", onMessage);
+      if (msg.type === "done") resolve(msg.result);
+      else reject(new Error(msg.message));
+    };
+    w.addEventListener("message", onMessage);
+    // Copy pixels: the original ImageData is kept for "Regenerate".
+    const buffer = data.data.slice().buffer;
+    w.postMessage({ id, width: data.width, height: data.height, buffer, settings }, [buffer]);
+  });
 }
 
 export default function Home() {
@@ -50,42 +82,21 @@ export default function Home() {
   const processImage = useCallback(
     async (data: ImageData, s: ProcessingSettings) => {
       try {
-        setStatus("reducing-colors");
-        await yieldToUI();
-        const { palette: pal, colorIndexMap } = quantize(data, s.numColors);
-
-        setPalette(pal);
-        await yieldToUI();
-
-        setStatus("finding-regions");
-        await yieldToUI();
-        const regions = segment(colorIndexMap, data.width, data.height);
-
-        setStatus("cleaning-up");
-        await yieldToUI();
-        const cleaned = cleanup(regions, colorIndexMap, data.width, data.height, s.detail, s.paperSize);
-
-        const updatedPalette = recomputePaletteCounts(pal, cleaned.colorIndexMap);
-        setPalette(updatedPalette);
-        await yieldToUI();
-
-        setStatus("drawing-template");
-        await yieldToUI();
-        const outlineMap = generateOutline(cleaned.colorIndexMap, data.width, data.height);
-
-        const processingResult: ProcessingResult = {
-          width: data.width,
-          height: data.height,
-          palette: updatedPalette,
-          colorIndexMap: cleaned.colorIndexMap,
-          regions: cleaned.regions,
-          outlineMap,
+        const onStage = async (stage: ProcessingStatus, partial?: Partial<ProcessingResult>) => {
+          setStatus(stage);
+          if (partial?.palette) setPalette(partial.palette);
+          await yieldToUI();
         };
+        const processingResult =
+          typeof Worker !== "undefined"
+            ? await runInWorker(data, s, onStage)
+            : await runPipeline(data, s, onStage);
+        setPalette(processingResult.palette);
 
         setResult(processingResult);
 
         if (canvasRef.current) {
-          render(canvasRef.current, processingResult, viewMode, s);
+          render(canvasRef.current, processingResult, viewMode, s, PREVIEW_SCALE);
         }
 
         setStatus("done");
@@ -157,7 +168,7 @@ export default function Home() {
   // Re-render when view options change without re-running pipeline
   useEffect(() => {
     if (result && canvasRef.current) {
-      render(canvasRef.current, result, viewMode, settings);
+      render(canvasRef.current, result, viewMode, settings, PREVIEW_SCALE);
     }
   }, [result, viewMode, settings.showNumbers, settings.showOutlines]);
 

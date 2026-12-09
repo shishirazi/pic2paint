@@ -7,28 +7,31 @@ export interface LabelPlacement {
   fontSize: number;
 }
 
+/**
+ * One label per region, at the point deepest inside the region, sized to fit
+ * the largest circle that fits there. Coordinates are in source pixels.
+ */
 export function placeLabels(
   regions: Region[],
   palette: PaletteColor[],
   width: number,
-  height: number,
-  minPixels: number = 80
+  height: number
 ): LabelPlacement[] {
+  const maxFont = Math.max(10, Math.round(Math.min(width, height) / 70));
+  const minFont = Math.max(6, maxFont * 0.5);
   const labels: LabelPlacement[] = [];
 
   for (const region of regions) {
-    if (region.pixelCount < minPixels) continue;
-
     const color = palette[region.colorId];
     if (!color) continue;
-
-    const fontSize = Math.min(24, Math.max(8, Math.sqrt(region.pixelCount) * 0.35));
-
+    const text = String(color.id);
+    // Two-digit labels are ~1.2× as wide as tall; keep the text inside the circle.
+    const fit = region.labelRadius * (text.length > 1 ? 1.25 : 1.6);
     labels.push({
-      x: region.centroidX,
-      y: region.centroidY,
-      text: String(color.id),
-      fontSize,
+      x: region.labelX + 0.5,
+      y: region.labelY + 0.5,
+      text,
+      fontSize: Math.max(minFont, Math.min(maxFont, fit)),
     });
   }
 

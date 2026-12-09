@@ -7,16 +7,8 @@ function renderToOffscreen(
   settings: ProcessingSettings,
   scale: number = 3
 ): HTMLCanvasElement {
-  const src = document.createElement("canvas");
-  render(src, result, viewMode, settings);
-
   const dst = document.createElement("canvas");
-  dst.width = result.width * scale;
-  dst.height = result.height * scale;
-  const ctx = dst.getContext("2d")!;
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(src, 0, 0, dst.width, dst.height);
-
+  render(dst, result, viewMode, settings, scale);
   return dst;
 }
 
